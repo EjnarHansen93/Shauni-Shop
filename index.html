@@ -107,7 +107,6 @@
   .saleNone{color:var(--grey); font-style:italic;}
   .nr{flex:0 0 auto; display:inline-block; min-width:30px; text-align:center; background:var(--plum); color:#fff; border-radius:8px;
     padding:2px 7px; margin-right:9px; font-size:13px; font-weight:600;}
-  .sale.soldOut .nr{background:var(--grey);}
   .kastGrid{display:grid; grid-template-columns:72px 1fr; gap:10px;}
   .nrWarn{color:var(--rose); font-size:13px; margin-top:8px;}
   .nrWarn:empty{display:none;}
@@ -294,6 +293,12 @@
     state.stock.forEach(function(s){
       if(isSoldOut(s.id,sm,sq)){ if(!s.soldOutAt) s.soldOutAt=todayISO(); }
       else if(s.soldOutAt){ delete s.soldOutAt; }
+      /* uitverkocht uit de Vintedkast: nummer komt vrij (oldNr = onthouden voor als de verkoop wordt teruggedraaid) */
+      if(s.kast && s.soldOutAt && s.nr!=null){ s.oldNr=nrText(s); delete s.nr; }
+    });
+    state.stock.forEach(function(s){
+      if(isKast(s) && s.nr==null){ var o=s.oldNr; s.nr=(o && !nrTaken(o)) ? o : nextKastNr(); }
+      if(isKast(s) && s.oldNr!=null) delete s.oldNr;
     });
   }
 
@@ -301,8 +306,9 @@
   function soldQtyMap(){ var m={}; state.months.forEach(function(mo){ mo.rows.forEach(function(r){ if(r.articleId){ m[r.articleId]=(m[r.articleId]||0)+parseNum(r.qty); } }); }); return m; }
   function remaining(sid, sm, sq){ var s=sm[sid]; if(!s) return 0; return parseNum(s.qty) - (sq[sid]||0); }
   function isSoldOut(sid, sm, sq){ var s=sm[sid]; if(!s) return false; var q=parseNum(s.qty); return q>0 && (sq[sid]||0)>=q; }
-  /* ---- Vintedkast: gewone stockartikelen met kast:true en een kastnummer (nr); aankoopprijs is altijd 0 ---- */
-  function isKast(s){ return !!(s && s.kast); }
+  /* ---- Vintedkast: gewone stockartikelen met kast:true en een kastnummer (nr); aankoopprijs is altijd 0.
+     Uitverkocht = niet meer in de kast: het artikel staat dan in de Stocklijst bij "Uitverkocht", zonder nummer. ---- */
+  function isKast(s){ return !!(s && s.kast && !s.soldOutAt); }
   function nrText(s){ return String(s.nr==null?"":s.nr).trim(); }
   function kastItems(){
     return state.stock.filter(isKast).sort(function(a,b){
@@ -311,10 +317,13 @@
       return x.localeCompare(y, "nl-BE", {numeric:true, sensitivity:"base"});
     });
   }
-  function nextKastNr(){ var mx=0; state.stock.forEach(function(s){ if(isKast(s)){ var n=parseInt(nrText(s),10); if(n>mx) mx=n; } }); return String(mx+1); }
-  function nrWarning(s, sm, sq){
+  function nrTaken(n){ return state.stock.some(function(x){ return isKast(x) && nrText(x)===n; }); }
+  /* laagste vrije nummer, zodat vrijgekomen nummers opnieuw gebruikt worden */
+  function nextKastNr(){ var n=1; while(nrTaken(String(n))) n++; return String(n); }
+  function nrWarning(s){
+    if(!isKast(s)) return "";
     var n=nrText(s); if(!n) return "Vul een nummer in.";
-    var o=state.stock.filter(function(x){ return isKast(x) && x.id!==s.id && nrText(x)===n && !isSoldOut(x.id,sm,sq); })[0];
+    var o=state.stock.filter(function(x){ return isKast(x) && x.id!==s.id && nrText(x)===n; })[0];
     return o ? "Nummer "+n+" is al van \u201c"+(o.name||"(naamloos)")+"\u201d." : "";
   }
   function plainName(s){ return (isKast(s)&&nrText(s)?nrText(s)+". ":"")+(s.name||"(naamloos)"); }
@@ -450,7 +459,7 @@
         var w=rowWinst(r,sm); var wc=(w>=0)?"var(--win)":"var(--rose)"; var has=(r.sold||r.qty);
         if(openRow!==m.id+":"+r.id){
           h+='<button class="sale" data-openrow="'+m.id+":"+r.id+'">';
-          h+='<span class="saleLeft">'+nrBadge(a)+'<span class="saleName">'+(a?escA(a.name||"(naamloos)"):'<span class="saleNone">Kies artikel\u2026</span>')+'</span>'+(r.qty?'<span class="saleQty">'+escA(r.qty)+'\u00d7</span>':'')+(r.jimmy?'<span class="jBadge" title="Gedeeld met Jimmy">J</span>':'')+'</span>';
+          h+='<span class="saleLeft"><span class="saleName">'+(a?escA(a.name||"(naamloos)"):'<span class="saleNone">Kies artikel\u2026</span>')+'</span>'+(r.qty?'<span class="saleQty">'+escA(r.qty)+'\u00d7</span>':'')+(r.jimmy?'<span class="jBadge" title="Gedeeld met Jimmy">J</span>':'')+'</span>';
           h+='<span class="saleAmt">'+(r.sold?euro(parseNum(r.sold)):"\u2014")+(has?'<span class="saleWin" style="color:'+wc+';">'+(w>=0?"+":"")+euro(w)+'</span>':'')+'</span>';
           h+='</button>';
           return;
@@ -555,17 +564,16 @@
   }
 
   function buildKast(){
-    var sm=stockMap(), sq=soldQtyMap(), items=kastItems(), avail=[], soldA=[];
-    items.forEach(function(s){ if(isSoldOut(s.id,sm,sq)) soldA.push(s); else avail.push(s); });
+    var sm=stockMap(), sq=soldQtyMap(), avail=kastItems();
     var h="";
     h+='<button class="goldBtn wide" data-addkast="1" style="margin-bottom:14px;">+ Nieuw artikel in de kast</button>';
     h+='<section class="card">';
     var one=function(s){
-      var rem=remaining(s.id,sm,sq), sold=isSoldOut(s.id,sm,sq);
+      var rem=remaining(s.id,sm,sq);
       if(openArt!==s.id){
-        h+='<button class="sale'+(sold?' soldOut':'')+'" data-openart="'+s.id+'">';
+        h+='<button class="sale" data-openart="'+s.id+'">';
         h+='<span class="saleLeft">'+nrBadge(s)+'<span class="saleName">'+(s.name?escA(s.name):'<span class="saleNone">(naamloos)</span>')+'</span></span>';
-        h+='<span class="saleAmt"><span class="saleQty">'+(sold?(s.soldOutAt?fmtDate(s.soldOutAt):''):(parseNum(s.qty)>0?rem+'\u00d7':'aantal?'))+'</span></span>';
+        h+='<span class="saleAmt"><span class="saleQty">'+(parseNum(s.qty)>0?rem+'\u00d7':'aantal?')+'</span></span>';
         h+='</button>';
         return;
       }
@@ -573,21 +581,15 @@
       h+='<div class="saleEdit"><div class="kastGrid">';
       h+='<div><span class="elabel">Nummer</span><input class="inp" inputmode="numeric" data-field="snr" data-sid="'+s.id+'" value="'+escA(s.nr)+'" placeholder="1"></div>';
       h+='<div><span class="elabel">Artikel</span><input class="inp" data-field="sname" data-sid="'+s.id+'" value="'+escA(s.name)+'" placeholder="Naam van het artikel"></div>';
-      h+='</div><div class="nrWarn" data-nrwarn="'+s.id+'">'+escA(nrWarning(s,sm,sq))+'</div>';
+      h+='</div><div class="nrWarn" data-nrwarn="'+s.id+'">'+escA(nrWarning(s))+'</div>';
       h+='<div class="editGrid"><div><span class="elabel">Aantal stuks</span><input class="inp rt" inputmode="decimal" data-field="sqty" data-sid="'+s.id+'" value="'+escA(s.qty)+'" placeholder="0"></div></div>';
       h+='<div class="editInfo"><span>aankoop '+euro(0)+' \u00b7 <span data-srem="'+s.id+'">'+(parseNum(s.qty)>0?'nog '+rem+' te verkopen':'')+'</span> \u00b7 verdiend <span class="winstInl" data-searn="'+s.id+'" style="color:'+ec+';">'+euro(e)+'</span></span>';
       h+='<button class="linkBtn" data-del="article" data-sid="'+s.id+'">verwijder</button></div>';
       h+='<div class="editDone"><button class="doneBtn" data-closeart="1">Klaar</button></div></div>';
     };
     h+='<div class="groupHead"><span class="dot in"></span><span class="groupTitle">In de kast</span><span class="cnt in">'+avail.length+'</span></div>';
-    if(!avail.length) h+='<div class="emptyInline">'+(items.length?'Alles uit de kast is verkocht.':'De kast is nog leeg \u2014 voeg je eerste artikel toe.')+'</div>';
+    if(!avail.length) h+='<div class="emptyInline">De kast is leeg \u2014 voeg een artikel toe.</div>';
     avail.forEach(one);
-    if(soldA.length){
-      var so=soldOpen || soldA.some(function(x){ return x.id===openArt; });
-      h+='</section><section class="card soldCard">';
-      h+='<button class="groupHead groupToggle" data-togglesold="1"><span class="chev'+(so?' on':'')+'">\u25B8</span><span class="groupTitle">Verkocht</span><span class="cnt out">'+soldA.length+'</span>'+(so?'':'<span class="groupHint">tik om te tonen</span>')+'</button>';
-      if(so) soldA.forEach(one);
-    }
     h+='</section>';
     return h;
   }
@@ -631,7 +633,7 @@
           x.rs.forEach(function(r){
             var a=sm[r.articleId], w=rowWinst(r,sm), rc=(w>=0)?"var(--win)":"var(--rose)";
             h+='<button class="sale" data-gotorow="'+x.m.id+":"+r.id+'">';
-            h+='<span class="saleLeft">'+nrBadge(a)+'<span class="saleName">'+(a?escA(a.name||"(naamloos)"):'<span class="saleNone">Geen artikel</span>')+'</span>'+(r.qty?'<span class="saleQty">'+escA(r.qty)+'\u00d7</span>':'')+'</span>';
+            h+='<span class="saleLeft"><span class="saleName">'+(a?escA(a.name||"(naamloos)"):'<span class="saleNone">Geen artikel</span>')+'</span>'+(r.qty?'<span class="saleQty">'+escA(r.qty)+'\u00d7</span>':'')+'</span>';
             h+='<span class="saleAmt">'+(r.sold?euro(parseNum(r.sold)):"\u2014")+'<span class="saleWin" style="color:'+rc+';">'+(w>=0?"+":"")+euro(w)+'</span></span>';
             h+='</button>';
           });
@@ -673,7 +675,7 @@
         x.rs.forEach(function(r){
           var a=sm[r.articleId], wf=rowWinstFull(r,sm), jc=(wf>=0)?"var(--gold)":"var(--rose)";
           h+='<button class="sale" data-gotorow="'+x.m.id+":"+r.id+'">';
-          h+='<span class="saleLeft">'+nrBadge(a)+'<span class="saleName">'+(a?escA(a.name||"(naamloos)"):'<span class="saleNone">Geen artikel</span>')+'</span>'+(r.qty?'<span class="saleQty">'+escA(r.qty)+'\u00d7</span>':'')+'</span>';
+          h+='<span class="saleLeft"><span class="saleName">'+(a?escA(a.name||"(naamloos)"):'<span class="saleNone">Geen artikel</span>')+'</span>'+(r.qty?'<span class="saleQty">'+escA(r.qty)+'\u00d7</span>':'')+'</span>';
           h+='<span class="saleAmt"><span class="saleQty" style="margin:0 6px 0 0;">'+euro(wf)+' \u2192</span><span style="font-weight:600; color:'+jc+';">'+euro(rowJimmy(r,sm))+'</span></span>';
           h+='</button>';
         });
@@ -739,7 +741,7 @@
     state.stock.forEach(function(s){
       var se=document.querySelector('[data-searn="'+s.id+'"]'); if(se){ var e=articleEarned(s.id,sm); se.textContent=euro(e); se.style.color=(e>=0)?"var(--win)":"var(--rose)"; }
       var su=document.querySelector('[data-sunit="'+s.id+'"]'); if(su){ su.textContent=euro(parseNum(s.buy)); }
-      var nw=document.querySelector('[data-nrwarn="'+s.id+'"]'); if(nw){ nw.textContent=nrWarning(s,sm,sq); }
+      var nw=document.querySelector('[data-nrwarn="'+s.id+'"]'); if(nw){ nw.textContent=nrWarning(s); }
       var sr=document.querySelector('[data-srem="'+s.id+'"]'); if(sr){ sr.textContent=(parseNum(s.qty)>0)?("nog "+remaining(s.id,sm,sq)+" te verkopen"):""; }
     });
   }
