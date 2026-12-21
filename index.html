@@ -366,6 +366,8 @@
     render(); scheduleSave();
     var sec=document.querySelector('[data-month="'+nm.id+'"]'); if(sec) sec.scrollIntoView({behavior:"smooth", block:"start"});
   }
+  /* leeg aantal bij een gekozen artikel = 1 stuk, anders gaat de verkoop niet van de voorraad af */
+  function fillQty(r){ if(r.articleId && String(r.qty==null?"":r.qty).trim()===""){ r.qty="1"; return true; } return false; }
   function addRow(mid){
     for(var i=0;i<state.months.length;i++){ if(state.months[i].id===mid){ var nr={id:uid(),articleId:"",qty:"",sold:"",accountId:defaultAccountId()}; state.months[i].rows.unshift(nr); openRow=mid+":"+nr.id; monthOpen[mid]=true; break; } }
     render(); scheduleSave();
@@ -771,7 +773,7 @@
     var el2=e.target;
     if(el2.getAttribute("data-field")==="article"){
       var r=findRow(el2.getAttribute("data-mid"), el2.getAttribute("data-rid"));
-      if(r){ r.articleId=el2.value; render(); scheduleSave(); }
+      if(r){ r.articleId=el2.value; fillQty(r); render(); scheduleSave(); }
     }
     if(el2.getAttribute("data-field")==="account"){
       var ra=findRow(el2.getAttribute("data-mid"), el2.getAttribute("data-rid"));
@@ -798,7 +800,7 @@
     if(b.hasAttribute("data-addrow")){ addRow(b.getAttribute("data-addrow")); return; }
     if(b.hasAttribute("data-togglemonth")){ var tm=findMonth(b.getAttribute("data-togglemonth")); if(tm){ monthOpen[tm.id]=!isMonthOpen(tm, state.months.indexOf(tm)); render(); } return; }
     if(b.hasAttribute("data-openrow")){ openRow=b.getAttribute("data-openrow"); render(); return; }
-    if(b.hasAttribute("data-closerow")){ openRow=null; render(); return; }
+    if(b.hasAttribute("data-closerow")){ var cp=String(openRow||"").split(":"), cr=findRow(cp[0], cp[1]); openRow=null; if(cr && fillQty(cr)) scheduleSave(); render(); return; }
     if(b.hasAttribute("data-openart")){ openArt=b.getAttribute("data-openart"); render(); return; }
     if(b.hasAttribute("data-closeart")){ openArt=null; render(); return; }
     if(b.hasAttribute("data-togglesold")){ soldOpen=!soldOpen; if(!soldOpen) openArt=null; render(); return; }
